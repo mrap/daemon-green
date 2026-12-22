@@ -256,4 +256,26 @@ mod tests {
             "must not also render Background; got:\n{p}"
         );
     }
+
+    /// harnesskill1222 (hex, 2026-12-22): with no ExitTimeOut key launchd on
+    /// that Mac SIGKILLed the hex harness 5 s after SIGTERM, mid-drain, though
+    /// its shutdown needs up to 20 s. A set stop timeout must reach launchd and
+    /// systemd; an unset one must add no key, so other callers keep the default.
+    #[test]
+    fn exit_timeout_renders_only_when_set() {
+        let set = spec().exit_timeout(std::time::Duration::from_secs(25));
+        let p = launchd_plist(&set);
+        assert!(
+            p.contains("    <key>ExitTimeOut</key>\n    <integer>25</integer>\n"),
+            "a set stop timeout must render as ExitTimeOut; got:\n{p}"
+        );
+        let u = systemd_unit(&set);
+        assert!(
+            u.contains("TimeoutStopSec=25\n"),
+            "a set stop timeout must render as TimeoutStopSec; got:\n{u}"
+        );
+        let unset = spec();
+        assert!(!launchd_plist(&unset).contains("ExitTimeOut"));
+        assert!(!systemd_unit(&unset).contains("TimeoutStopSec"));
+    }
 }
