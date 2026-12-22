@@ -239,3 +239,24 @@ fn launchctl_extract_stdout(label: &str) -> Option<PathBuf> {
         Some(PathBuf::from(s))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// harnesskill1222 (hex, 2026-12-22): a job with a 25 s ExitTimeOut can
+    /// still be draining 5 s after bootout. A bootstrap at 5 s races it (EIO)
+    /// and can leave the label unloaded. The bootout wait must cover the
+    /// loaded job's own exit timeout.
+    #[test]
+    fn bootout_wait_covers_the_loaded_jobs_exit_timeout() {
+        let print = "gui/501/com.hex.harness = {\n\tactive count = 1\n\texit timeout = 25\n\tpid = 61300\n}\n";
+        assert!(bootout_wait(Some(print)) >= Duration::from_secs(25));
+        let short = "\texit timeout = 5\n";
+        assert_eq!(bootout_wait(Some(short)), Duration::from_secs(5));
+        assert_eq!(bootout_wait(None), Duration::from_secs(5));
+        assert_eq!(bootout_wait(Some("no such field")), Duration::from_secs(5));
+        let huge = "\texit timeout = 99999\n";
+        assert!(bootout_wait(Some(huge)) <= Duration::from_secs(300));
+    }
+}
