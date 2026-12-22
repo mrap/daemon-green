@@ -3,12 +3,13 @@
 
 use crate::ServiceSpec;
 
-/// The stop timeout in whole seconds, rounded up, at least 1.
+/// The stop timeout in whole seconds: rounded up, at least 1, at most
+/// `u32::MAX` (a valid plist integer and within systemd's range).
 #[cfg(any(test, target_os = "macos", target_os = "linux"))]
 fn exit_timeout_secs(spec: &ServiceSpec) -> Option<u64> {
     spec.exit_timeout.map(|d| {
-        let whole = d.as_secs() + u64::from(d.subsec_nanos() > 0);
-        whole.max(1)
+        let whole = d.as_secs().saturating_add(u64::from(d.subsec_nanos() > 0));
+        whole.clamp(1, u64::from(u32::MAX))
     })
 }
 
@@ -290,6 +291,11 @@ mod tests {
         assert!(
             u.contains("TimeoutStopSec=25\n"),
             "a set stop timeout must render as TimeoutStopSec; got:\n{u}"
+        );
+        let huge = spec().exit_timeout(std::time::Duration::MAX);
+        assert!(
+            launchd_plist(&huge).contains("<integer>4294967295</integer>"),
+            "a huge stop timeout must clamp, never wrap to 1 s"
         );
         let unset = spec();
         assert!(!launchd_plist(&unset).contains("ExitTimeOut"));
