@@ -61,6 +61,33 @@ fn gui_session_active() -> bool {
         .unwrap_or(false)
 }
 
+/// The bootout wait floor: launchd's usual exit timeout for a job with no
+/// `ExitTimeOut` key on the Macs this was measured on.
+const BOOTOUT_WAIT_FLOOR: Duration = Duration::from_secs(5);
+/// Cap on the bootout wait, so a bad value cannot hang a restart.
+const BOOTOUT_WAIT_CAP: Duration = Duration::from_secs(300);
+
+/// How long to wait for a bootout to finish, from the loaded job's
+/// `launchctl print` text (`exit timeout = N`). A job with a long
+/// `ExitTimeOut` drains for up to N seconds after bootout's SIGTERM, and a
+/// bootstrap that starts before it exits races it (harnesskill1222). Adds 2 s
+/// for launchd to reap. Unknown: the 5 s floor.
+fn bootout_wait(print: Option<&str>) -> Duration {
+    let secs = print.and_then(|text| {
+        text.lines().find_map(|line| {
+            line.trim()
+                .strip_prefix("exit timeout = ")
+                .and_then(|v| v.trim().parse::<u64>().ok())
+        })
+    });
+    match secs {
+        Some(n) => {
+            Duration::from_secs(n.saturating_add(2)).clamp(BOOTOUT_WAIT_FLOOR, BOOTOUT_WAIT_CAP)
+        }
+        None => BOOTOUT_WAIT_FLOOR,
+    }
+}
+
 /// Robust bootstrap (R8): clean bootout → wait until gone → retry bootstrap →
 /// `asuser` fallback. Returns a loud error if all paths fail.
 fn bootstrap_robust(label: &str) -> Result<()> {
@@ -72,8 +99,13 @@ fn bootstrap_robust(label: &str) -> Result<()> {
 
     // 1. Clean any existing instance and WAIT for bootout to finish (it's async;
     //    a bootstrap that races it gets EIO).
+    let loaded = launchctl(&["print", &target])
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let wait = bootout_wait(loaded.as_deref());
     let _ = launchctl(&["bootout", &target]);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + wait;
     while Instant::now() < deadline {
         let still = launchctl(&["print", &target])
             .map(|o| o.status.success())
@@ -253,7 +285,7 @@ mod tests {
         let print = "gui/501/com.hex.harness = {\n\tactive count = 1\n\texit timeout = 25\n\tpid = 61300\n}\n";
         assert!(bootout_wait(Some(print)) >= Duration::from_secs(25));
         let short = "\texit timeout = 5\n";
-        assert_eq!(bootout_wait(Some(short)), Duration::from_secs(5));
+        assert_eq!(bootout_wait(Some(short)), Duration::from_secs(7));
         assert_eq!(bootout_wait(None), Duration::from_secs(5));
         assert_eq!(bootout_wait(Some("no such field")), Duration::from_secs(5));
         let huge = "\texit timeout = 99999\n";
