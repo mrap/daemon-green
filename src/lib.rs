@@ -30,6 +30,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
+use std::time::Duration;
 
 #[cfg(target_os = "macos")]
 mod launchd;
@@ -103,6 +104,11 @@ pub struct ServiceSpec {
     /// Bundle identifiers responsible for a macOS LaunchAgent's local-network
     /// identity. Empty by default and ignored by the Linux renderer.
     pub associated_bundle_identifiers: Vec<String>,
+    /// How long the service manager waits after SIGTERM before SIGKILL:
+    /// launchd `ExitTimeOut`, systemd `TimeoutStopSec`, in whole seconds.
+    /// Unset (the default) renders no key, so the platform default applies.
+    /// Set it when the service's graceful shutdown can outlast that default.
+    pub exit_timeout: Option<Duration>,
 }
 
 /// launchd `ProcessType` values. See `launchd.plist(5)`. Only meaningful on
@@ -148,6 +154,7 @@ impl ServiceSpec {
             log_path: None,
             process_type: ProcessType::default(),
             associated_bundle_identifiers: Vec::new(),
+            exit_timeout: None,
         }
     }
     /// The service label.
@@ -197,6 +204,14 @@ impl ServiceSpec {
     /// the systemd backend.
     pub fn process_type(mut self, v: ProcessType) -> Self {
         self.process_type = v;
+        self
+    }
+    /// Set how long the service manager waits after SIGTERM before SIGKILL
+    /// (launchd `ExitTimeOut`, systemd `TimeoutStopSec`). Sub-second parts are
+    /// rounded up to the next whole second; zero renders as 1 s, since a 0
+    /// means "no timeout" to systemd and is not a kill-at-once value.
+    pub fn exit_timeout(mut self, v: Duration) -> Self {
+        self.exit_timeout = Some(v);
         self
     }
     /// Set the macOS LaunchAgent's responsible bundle identifiers.

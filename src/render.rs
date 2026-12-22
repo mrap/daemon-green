@@ -3,6 +3,15 @@
 
 use crate::ServiceSpec;
 
+/// The stop timeout in whole seconds, rounded up, at least 1.
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
+fn exit_timeout_secs(spec: &ServiceSpec) -> Option<u64> {
+    spec.exit_timeout.map(|d| {
+        let whole = d.as_secs() + u64::from(d.subsec_nanos() > 0);
+        whole.max(1)
+    })
+}
+
 /// XML-escape a string for inclusion in a plist `<string>` value.
 #[cfg(any(test, target_os = "macos"))]
 fn xml(s: &str) -> String {
@@ -89,6 +98,11 @@ pub fn launchd_plist(spec: &ServiceSpec) -> String {
         "    <key>ProcessType</key>\n    <string>{}</string>\n",
         spec.process_type.as_str()
     ));
+    if let Some(secs) = exit_timeout_secs(spec) {
+        s.push_str(&format!(
+            "    <key>ExitTimeOut</key>\n    <integer>{secs}</integer>\n"
+        ));
+    }
     // NOTE: intentionally NO <key>SessionCreate</key>.
     s.push_str("</dict>\n</plist>\n");
     s
@@ -124,6 +138,9 @@ pub fn systemd_unit(spec: &ServiceSpec) -> String {
     }
     if spec.keep_alive {
         s.push_str("Restart=always\nRestartSec=2\n");
+    }
+    if let Some(secs) = exit_timeout_secs(spec) {
+        s.push_str(&format!("TimeoutStopSec={secs}\n"));
     }
     if let Some(lp) = &spec.log_path {
         let p = lp.to_string_lossy();
